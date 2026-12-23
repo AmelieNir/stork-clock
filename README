@@ -1,0 +1,37 @@
+# Stork migration clock
+
+Interactive visualisation for CS7DS4 / CSU44065 Data Visualization (2026-27), Assignment 3.
+
+**Live visualisation:** https://amelienir.github.io/stork-clock/
+
+The visualisation links a polar "migration clock" to a route map. In the clock, the angle is the time of year (1 July at the top, running clockwise) and the distance from the centre is how far a stork is from its summer site. Each line is one stork in one season. Hovering or clicking a line shows that stork's route on the map.
+
+## Files
+
+- `index.html`: the visualisation (D3.js v7, runs in the browser, no build step)
+- `storks.json`: the processed data that the page loads (76 stork-seasons from 37 white storks)
+- `prep_storks.py`: Python script that turns the raw Movebank file into `storks.json`
+
+## Data
+
+Movebank study "MPIAB Argos white stork tracking (1991-2017)". The raw CSV is 53 MB, which is too large to include here, so it can be downloaded from Movebank. The data licence and citation are given on that study's Movebank page.
+
+To regenerate the processed data (needs Python with numpy and pandas):
+
+```
+python3 prep_storks.py <path to raw csv> storks.json
+```
+
+## Run locally
+
+The page must be served over http, because opening `index.html` directly cannot load `storks.json`.
+
+```
+python3 -m http.server
+```
+
+Then open http://localhost:8000.
+
+## Libraries
+
+D3.js 7.9.0, topojson-client 3.1.0 and world-atlas 2.0.2, all loaded from the jsDelivr CDN.

@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stork migration clock</title>
+<style>
+  body { max-width: 1280px; margin: 0 auto; padding: 14px 20px; background: var(--bg); color: var(--text); font: 14px system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 22px; }
+  p { margin: 4px 0; }
+  .small { color: var(--textLight); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; margin-top: 8px; }
+  svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+  #polar { max-height: calc(100vh - 110px); }
+  #map { max-height: calc(100vh - 340px); }
+  button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 6px; cursor: pointer; }
+  button.on { background: var(--text); color: var(--bg); }
+  i { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; }
+
+  .ring { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
+  .tick { stroke: var(--line); }
+  .label { fill: var(--textLight); font-size: 12px; }
+  .halo { stroke: var(--bg); stroke-width: 4px; paint-order: stroke; }
+  .track { fill: none; stroke-linejoin: round; }
+  .hit { fill: none; stroke: transparent; stroke-width: 11px; cursor: pointer; }
+  .dot { fill: var(--text); }
+  .sea { fill: var(--sea); stroke: var(--line); }
+  .land { fill: var(--land); stroke: var(--coast); stroke-width: 0.6px; }
+</style>
+</head>
+<body>
+<h1>Stork migration clock</h1>
+<p id="subtitle" class="small"></p>
+<p id="error" class="small"></p>
+<main>
+  <svg id="polar" viewBox="0 0 680 680"></svg>
+  <div>
+    <p class="small">Colour by
+      <button id="routeButton" class="on">Route</button>
+      <button id="yearButton">Year</button>
+      <span id="legend"></span>
+    </p>
+    <svg id="map" viewBox="0 0 440 400"></svg>
+    <p id="info"></p>
+    <p class="small">How to read: angle is the time of year, starting 1 July at the top and running clockwise. Distance from the centre is how far the stork is from its summer site (straight-line km). Each line is one stork in one season. Hover a line to see its route, click to keep it selected, click empty space to clear.</p>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script>
+// ALL COLOURS ARE SET HERE. Change a value and it changes everywhere on the page.
+var COLORS = {
+  bg: '#fbf7f7',         // page background
+  text: '#1f2328',       // main text, dots, selected button
+  textLight: '#5f6670',  // small text and chart labels
+  line: '#d9d5cc',       // rings, ticks, borders
+  sea: '#f0f2f3',        // map water
+  land: '#e4e0d6',       // map land
+  coast: '#cbc6ba',      // map coastline
+  west: '#2B6CB0',       // western route
+  east: '#E8833A',       // eastern route
+  yearOld: '#f6c445',    // oldest year (Year colouring)
+  yearMid: '#d6456b',    // middle years (Year colouring)
+  yearNew: '#2a1a63'     // newest year (Year colouring)
+};
+for (var name in COLORS) document.documentElement.style.setProperty('--' + name, COLORS[name]);
+
+var months = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+var rings = [2500, 5000, 7500, 10000];
+var mode = 'route', hover = null, pin = null;
+
+d3.json('storks.json').then(draw, function () {
+  d3.select('#error').text('Could not load storks.json. Open this page through a local server (python3 -m http.server).');
+});
+
+function draw(data) {
+  var birds = data.birds;
+  var years = birds.map(b => b.year);
+  var y0 = Math.min(...years), y1 = Math.max(...years);
+  var yearColor = d3.scaleLinear().domain([y0, (y0 + y1) / 2, y1]).range([COLORS.yearOld, COLORS.yearMid, COLORS.yearNew]);
+  var color = b => mode === 'year' ? yearColor(b.year) : (b.route === 'east' ? COLORS.east : COLORS.west);
+
+  d3.select('#subtitle').text(birds.length + ' seasons from ' + new Set(birds.map(b => b.id)).size +
+    ' satellite-tracked white storks, ' + y0 + ' to ' + y1 + '. When do they leave, and how far south do they go?');
+
+  // ---------- the clock ----------
+  var radius = d3.scaleLinear().domain([0, 10000]).range([0, 270]);   // km -> pixels
+  var spiral = d3.lineRadial().angle(p => p[0] / 365 * 2 * Math.PI).radius(p => radius(p[1]));
+  var g = d3.select('#polar').append('g').attr('transform', 'translate(340,340)');
+  var background = g.append('rect').attr('x', -340).attr('y', -340).attr('width', 680).attr('height', 680).attr('fill', 'transparent');
+
+  rings.forEach(km => g.append('circle').attr('class', 'ring').attr('r', radius(km)));
+  months.forEach((m, i) => {
+    var start = i / 12 * 2 * Math.PI, middle = start + Math.PI / 12;
+    g.append('line').attr('class', 'tick')
+      .attr('x1', 270 * Math.sin(start)).attr('y1', -270 * Math.cos(start))
+      .attr('x2', 278 * Math.sin(start)).attr('y2', -278 * Math.cos(start));
+    g.append('text').attr('class', 'label').attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .attr('x', 292 * Math.sin(middle)).attr('y', -292 * Math.cos(middle)).text(m);
+  });
+
+  var loops = g.selectAll('.loop').data(birds).join('path').attr('class', 'track loop').attr('d', b => spiral(b.series));
+
+  rings.forEach(km => g.append('text').attr('class', 'label halo')
+    .attr('x', radius(km) * Math.sin(0.38) + 4).attr('y', -radius(km) * Math.cos(0.38)).text(km.toLocaleString() + ' km'));
+  g.append('circle').attr('class', 'dot').attr('r', 3);
+  g.append('text').attr('class', 'label halo').attr('text-anchor', 'middle').attr('y', -14).text('Summer site');
+
+  // wide invisible copies of the lines, so they are easy to hover
+  var hits = g.selectAll('.hit').data(birds).join('path').attr('class', 'hit').attr('d', b => spiral(b.series));
+
+  // ---------- the map ----------
+  var lons = birds.flatMap(b => b.path.map(p => p[0]));
+  var lats = birds.flatMap(b => b.path.map(p => p[1]));
+  var projection = d3.geoMercator()
+    .fitExtent([[10, 10], [430, 390]], { type: 'MultiPoint', coordinates: [
+      [Math.min(...lons) - 3, Math.max(...lats) + 3], [Math.max(...lons) + 3, Math.min(...lats) - 3]] })
+    .clipExtent([[0, 0], [440, 400]]);
+  var map = d3.select('#map');
+  map.append('rect').attr('class', 'sea').attr('width', 440).attr('height', 400);
+  var land = map.append('g');
+  var routes = map.selectAll('.route').data(birds).join('path').attr('class', 'track route')
+    .attr('d', b => d3.line()(b.path.map(projection)));
+  var homes = map.selectAll('.home').data(birds).join('circle').attr('class', 'dot home').attr('r', 2)
+    .attr('cx', b => projection(b.ref)[0]).attr('cy', b => projection(b.ref)[1]);
+  var ends = map.selectAll('.end').data(birds).join('circle').attr('class', 'end').attr('r', 4)
+    .attr('cx', b => projection(b.path[b.path.length - 1])[0]).attr('cy', b => projection(b.path[b.path.length - 1])[1]);
+
+  // coastline (if it fails to load, the map just has no land)
+  d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-110m.json').then(world =>
+    land.append('path').datum(topojson.feature(world, world.objects.land)).attr('class', 'land').attr('d', d3.geoPath(projection)));
+
+  // ---------- update everything when the selection or colour mode changes ----------
+  function render() {
+    var a = pin || hover;                                        // pinned bird wins over hovered bird
+    var same = a ? birds.filter(b => b.id === a.id) : [];        // all seasons of the selected stork
+
+    loops.attr('stroke', color)
+      .attr('stroke-width', b => b === a ? 3 : same.includes(b) ? 2 : 1.5)
+      .attr('opacity', b => !a ? 0.5 : b === a ? 1 : same.includes(b) ? 0.65 : 0.06);
+    routes.attr('stroke', color)
+      .attr('stroke-width', b => b === a ? 3 : same.includes(b) ? 1.7 : 1.1)
+      .attr('opacity', b => !a ? 0.2 : b === a ? 1 : same.includes(b) ? 0.6 : 0.03);
+    homes.attr('opacity', b => !a ? 0.35 : same.includes(b) ? 0.9 : 0.08);
+    ends.attr('fill', color).attr('opacity', b => b === a ? 1 : 0);
+    if (a) {                                                     // draw the selected bird on top
+      loops.filter(b => b === a).raise();
+      routes.filter(b => b === a).raise();
+      ends.raise();
+    }
+
+    d3.select('#routeButton').classed('on', mode === 'route');
+    d3.select('#yearButton').classed('on', mode === 'year');
+    d3.select('#legend').html(mode === 'route'
+      ? '<i style="background:' + COLORS.west + '"></i>Western route <i style="background:' + COLORS.east + '"></i>Eastern route'
+      : y0 + ' <i style="width:70px; margin:0 4px; background:linear-gradient(to right,' + COLORS.yearOld + ',' + COLORS.yearMid + ',' + COLORS.yearNew + ')"></i> ' + y1);
+
+    var text = 'Hover or click a line to see that stork on the map.';
+    if (a) {
+      var left = new Date(2001, 6, 1 + a.dep).toLocaleDateString('en-IE', { day: 'numeric', month: 'short' });
+      text = '<b>Stork ' + a.id + ', season ' + a.year + '/' + (a.year + 1) + '</b><br>' +
+        (a.route === 'east' ? 'Eastern' : 'Western') + ' route. Left its summer site around ' + left +
+        ' and reached about ' + Math.round(a.maxKm / 100) * 100 + ' km away.<br>' +
+        (same.length > 1
+          ? 'Tracked in ' + same.length + ' seasons: ' + same.map(b => b.year).sort().join(', ') + ' (the others are shown fainter).'
+          : 'Only this season is tracked for this stork.');
+    }
+    d3.select('#info').html(text);
+  }
+
+  hits.on('mouseenter', (e, b) => { hover = b; render(); })
+      .on('mouseleave', () => { hover = null; render(); })
+      .on('click', (e, b) => { e.stopPropagation(); pin = pin === b ? null : b; render(); });
+  background.on('click', () => { pin = null; render(); });
+  d3.select('#routeButton').on('click', () => { mode = 'route'; render(); });
+  d3.select('#yearButton').on('click', () => { mode = 'year'; render(); });
+
+  render();
+}
+</script>
+</body>
+</html>
